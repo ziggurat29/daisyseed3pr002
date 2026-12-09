@@ -1,0 +1,38 @@
+# IDE
+.gstack/
+.claude/
+.serena/
+.context/
+.tokensave/
+
+# private
+/\#notes/
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Temporary
+tmp/
+temp/
+*.tmp
+data/
+
+# Machine-local, never shared: portable tool binaries, dev helpers, scratch
+local/
+
+# Daisy vendor files
+daisy/
+
+# Build output
+build/
+
+# hwtests build output
+hwtests/build/

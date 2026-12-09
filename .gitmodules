@@ -1,0 +1,3 @@
+[submodule "libs/DaisyBootloader"]
+	path = libs/DaisyBootloader
+	url = https://github.com/ziggurat29/DaisyBootloader

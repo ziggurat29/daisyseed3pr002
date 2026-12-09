@@ -1,0 +1,122 @@
+# daisyseed3pr002
+
+This is a scaffolding for creating and testing a few PR's for
+[DaisyBootloader](https://github.com/daisyaudio/DaisyBootloader), the
+bootloader of the Daisy Seed 3.
+
+The PRs themselves are branches of the fork at `libs/DaisyBootloader`, one
+branch per PR plus an `integration` branch that carries them all. What lives
+here is everything around them: the build, the stimulus and the test gates.
+
+
+## Clone
+
+This project uses DaisyBootloader as a submodule. That in turn has libDaisy as
+a submodule, which has six of its own (ST HAL, CMSIS, CMSIS-DSP, CMSIS-Device,
+ST USB device library, googletest). You need all of them:
+
+```sh
+git clone --recursive <this repo>
+```
+
+Already cloned without `--recursive`? Then `libs/DaisyBootloader` is empty, or
+its `libDaisy` is, and the build fails with
+`No rule to make target '.../stm32h7xx_hal.o'`. Fix with:
+
+```sh
+git submodule update --init --recursive
+```
+
+## Build
+
+The `Makefile` here compiles nothing itself. It drives the upstream makefiles
+-- the bootloader's and libDaisy's -- with all output redirected under `build/`,
+so that the submodule's working tree is never written to and differently built
+bootloaders can sit side by side for comparison.
+
+Use the Docker image in `tools/docker`, which avoids installing a toolchain:
+
+```sh
+docker build -t ds3-arm tools/docker
+./build.sh -j12                           # stock bootloader, as upstream builds it
+./build.sh -j12 BOOT_OPT=-Os LIB_OPT=-Os  # the same at -Os throughout
+./build.sh -j12 variants                  # all four release variants
+./build.sh -j12 payload                   # the test application, SRAM and QSPI
+```
+
+Or, with `arm-none-eabi-gcc`, `make` and `patch` on your `PATH`, run `make`
+with the same arguments. The head of the `Makefile` lists every target and
+variable.
+
+Each bootloader configuration gets a directory named for what went into it,
+and each build ends by reporting its size against the 128K of internal flash:
+
+```
+build/boot-intdfu-2000ms_app-Os_lib-Os/out/dsy_bootloader_v6_4-intdfu-2000ms.{elf,bin,map}
+intdfu-2000ms_app-Os_lib-Os: 98476 bytes, 32596 free of 131072
+```
+
+Verified with `arm-none-eabi-gcc` 14.2.1 (Debian `gcc-arm-none-eabi`).
+
+### Test hooks
+
+Some tests need the bootloader to misbehave on request -- a delay injected
+ahead of a flash operation, say. Such hooks must never exist on a PR branch,
+so they are kept here as patch files and overlaid at build time. The build
+works on a staged copy of `bootloader/` and `shared/`, to which `PATCHES` are
+applied in order; `BOOT_DEFS` then drives them:
+
+```sh
+./build.sh -j12 PATCHES=patches/dfu_delay.patch BOOT_DEFS=-DDFU_TEST_DELAY_MS=50 NAME=delay50
+```
+
+To make a patch, edit in `libs/DaisyBootloader`, then from there
+`git diff > ../../patches/<name>.patch` and revert the edit.
+
+Because of the staging, the source paths in an elf's debug info are those of
+the staged copy (`build/boot-<config>/stage/...`), not of the submodule.
+
+## Flash and debug
+
+Both need host-side tools that are *not* part of this repository, because they
+need the real ST-LINK USB device. Docker Desktop on Windows cannot pass USB
+through to a container, so only `gdb` runs in the image; it reaches a host
+`openocd` over TCP.
+
+- **Flashing:** the bootloader lives in internal flash at 0x08000000, so either
+  `./debug.sh --load` or STM32CubeProgrammer (`STM32_Programmer_CLI`) will do.
+  The payload goes in the way a user's application would, through the
+  bootloader itself with `dfu-util`.
+- **Debugging:** an OpenOCD install placed at `local/bin/openocd/<version>/`
+  (`local/` is machine-local and gitignored). Then:
+
+```sh
+./debug.sh                 # attach to the running target and halt. No reset,
+                           # no flashing.
+./debug.sh --load          # flash the most recently built bootloader, reset,
+                           # break at main
+./debug.sh -ex "bt"        # further arguments are passed through to gdb
+```
+
+`--load` replaces the bootloader on the board. The stock ones are in
+`libs/DaisyBootloader/dist/`. If a test build is so broken that it will not
+enumerate, hold BOOT through a reset to get the ST ROM bootloader, which can
+always rewrite internal flash.
+
+`debug/openocd.cfg` keeps the gdb port bound to `127.0.0.1`. That is sufficient
+for the container to reach it: Docker Desktop's `host.docker.internal` gateway
+proxies into the host's loopback, so the port is never exposed to the network.
+
+## Layout
+
+| Path | |
+|---|---|
+| `Makefile` | drives the upstream makefiles; all output under `build/` |
+| `build.sh` | runs `make` in the `ds3-arm` Docker image |
+| `debug.sh` | host OpenOCD + containerised gdb |
+| `debug/openocd.cfg` | OpenOCD configuration for Seed 3 over ST-LINK SWD |
+| `src/payload/` | test application for the bootloader to load |
+| `patches/` | test hooks, overlaid at build time; never part of a PR |
+| `tools/docker/` | toolchain image definition |
+| `libs/DaisyBootloader` | submodule: the fork the PR branches live in |
+| `local/` | machine-local, gitignored: host tool binaries, datasheets, notes |
