@@ -141,6 +141,62 @@ the 68,592-byte payload (2 erases, 67 writes):
 | write +40 ms | fail: `WriteBusy` | pass, 5.3 s |
 | erase +1500 ms, write +200 ms | not run | pass, 19.1 s |
 
+### Building for size (`build/optimize-for-size`)
+
+At `main` the bootloader's own files are built at `-O2` and linked against
+whatever is in `libDaisy/build`, which libDaisy builds at `-O3`. The image is
+then 126,784 bytes of 131,072. Most of it is the library, so the level the
+bootloader's own files are built at hardly matters. Measured on `main`,
+`intdfu-2000ms`, with `BOOT_OPT` and `LIB_OPT`:
+
+| Bootloader files | libDaisy | Bytes | Free |
+|---|---|---|---|
+| `-O2` (stock) | `-O3` (stock) | 126,784 | 4,288 |
+| `-O3` | `-O3` | 130,704 | 368 |
+| `-Os` | `-O3` | 124,124 | 6,948 |
+| `-O2` | `-Os` | 101,128 | 29,944 |
+| `-O2` | `-O2` | 112,584 | 18,488 |
+| `-Os` | `-Os` | 98,476 | 32,596 |
+
+On the branch, `bootloader/Makefile` sets `-Os` and builds its own libDaisy at
+that level into `bootloader/libdaisy/build`, leaving `libDaisy/build` to the
+applications. The harness sees that and only tells the bootloader's makefile
+where to put its library (`build/lib-own-<opt>`); such a configuration is named
+`..._lib-own`, and `LIB_OPT` is refused, since `BOOT_OPT` then covers both.
+
+```sh
+git -C libs/DaisyBootloader checkout build/optimize-for-size
+./build.sh -j12                      # 98,476 bytes; the same binary as -Os/-Os above
+python tools/bootgate.py flash
+python tools/bootgate.py run sram -n 5
+python tools/bootgate.py run qspi -n 3
+```
+
+Results on the same board and host as above. Flash operations take the same
+time at every level (erase 121-131 ms, write 3-8 ms), so `-Os` does not move
+the margin that the busy fix is about, and the two changes are independent:
+
+| Build | SRAM gate | QSPI gate |
+|---|---|---|
+| `main`, `-O2` / `-O3` (stock) | 5 of 5 | 3 of 3 |
+| `main`, `-O3` / `-O3` | 5 of 5 | 3 of 3 |
+| branch | 5 of 5 | 3 of 3 |
+| branch, write +40 ms | 0 of 2: `WriteBusy`, as on `main` | not run |
+| branch + busy fix | 3 of 3 | 3 of 3 |
+| branch + busy fix, write +40 ms | 3 of 3 | 2 of 2 |
+
+The `-O3` row is there because `bootloader/Makefile` used to warn that `-O3`
+"causes the jump to fail and makes USB connectivity unreliable"; it does
+neither on current code. "Branch + busy fix" is the branch with the fix
+overlaid as a patch (`git diff main fix/dfu-busy-handshake`, given in
+`PATCHES`).
+
+Also checked on the branch build: download with `:leave` (2 of 2 boot, SRAM
+and QSPI), and by hand, that RESET boots the application after the 2 s window
+and that BOOT pressed within the window holds the bootloader in DFU. Not
+tested: the `extdfu` and 10 ms variants on hardware, `System::ResetToBootloader`,
+and loading from SD card or USB drive.
+
 ## Flash and debug
 
 Both need host-side tools that are *not* part of this repository, because they

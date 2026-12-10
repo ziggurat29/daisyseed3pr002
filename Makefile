@@ -27,7 +27,9 @@
 #              the same four that upstream's ci/build_release.sh produces
 #   BOOT_OPT   optimisation for the bootloader's own files, e.g. -Os.
 #              Empty = whatever bootloader/Makefile says (-O2 at 8b279a8)
-#   LIB_OPT    optimisation for libDaisy.  Empty = libDaisy's own (-O3)
+#   LIB_OPT    optimisation for libDaisy.  Empty = libDaisy's own (-O3).
+#              Not for a bootloader that builds its own libDaisy (the
+#              build/optimize-for-size branch on): there BOOT_OPT covers both
 #   PATCHES    patch files overlaid on the staged copy, in order.  This is how
 #              test hooks (injected delays and such) get in without ever
 #              existing on a PR branch.  Make one in the submodule with
@@ -77,6 +79,26 @@ LIB_TAG   = $(call opt_tag,$(LIB_OPT))
 LIB_OUT   = $(BUILD)/lib-$(LIB_TAG)
 LIB_STOCK = $(BUILD)/lib-stock
 
+# From the build/optimize-for-size branch on, bootloader/Makefile builds its
+# own libDaisy, at the bootloader's OPT.  Then the library is upstream's
+# business: it is only told where to put it, so that a restaged configuration
+# does not have to compile it again.  That directory is named for the level it
+# is built at, because libDaisy's makefile does not notice a change of flags.
+BOOT_OWN_LIB = $(shell grep -c '^LIBDAISY_BUILD' $(BOOTLOADER_DIR)/bootloader/Makefile)
+
+ifneq ($(BOOT_OWN_LIB),0)
+ifneq ($(LIB_OPT),)
+$(error This bootloader builds its own libDaisy at BOOT_OPT; LIB_OPT has no effect)
+endif
+BOOT_DEFAULT_OPT = $(shell sed -n 's/^OPT *= *//p' $(BOOTLOADER_DIR)/bootloader/Makefile)
+LIB_TAG       = own
+BOOT_LIB_ARGS = LIBDAISY_BUILD=$(BUILD)/lib-own-$(call opt_tag,$(or $(BOOT_OPT),$(BOOT_DEFAULT_OPT)))
+BOOT_LIB_DEP  =
+else
+BOOT_LIB_ARGS = LIBDIR=-L$(LIB_OUT)
+BOOT_LIB_DEP  = lib
+endif
+
 CONFIG   = $(VARIANT)_app-$(call opt_tag,$(BOOT_OPT))_lib-$(LIB_TAG)$(if $(NAME),_$(NAME))
 BOOT_DIR = $(BUILD)/boot-$(CONFIG)
 STAGE    = $(BOOT_DIR)/stage
@@ -98,9 +120,9 @@ FLASH_SIZE = 131072
 symbols = arm-none-eabi-nm -n -S -C $(1).elf > $(1).sym
 
 .PHONY: boot
-boot: $(STAGE)/.stamp lib
+boot: $(STAGE)/.stamp $(BOOT_LIB_DEP)
 	$(MAKE) -C $(STAGE)/bootloader \
-	    LIBDAISY_DIR=$(LIBDAISY_DIR) LIBDIR=-L$(LIB_OUT) BUILD_DIR=$(BOOT_OUT) \
+	    LIBDAISY_DIR=$(LIBDAISY_DIR) $(BOOT_LIB_ARGS) BUILD_DIR=$(BOOT_OUT) \
 	    $(if $(BOOT_OPT),OPT=$(BOOT_OPT)) \
 	    TARGET_SUFFIX=-$(VARIANT) EXTRA_C_DEFS="$(ALL_DEFS)"
 	@$(call symbols,$(BOOT_BASE))
