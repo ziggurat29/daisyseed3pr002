@@ -67,14 +67,79 @@ works on a staged copy of `bootloader/` and `shared/`, to which `PATCHES` are
 applied in order; `BOOT_DEFS` then drives them:
 
 ```sh
-./build.sh -j12 PATCHES=patches/dfu_delay.patch BOOT_DEFS=-DDFU_TEST_DELAY_MS=50 NAME=delay50
+./build.sh -j12 PATCHES=patches/dfu_delay.patch BOOT_DEFS=-DDFU_TEST_WRITE_DELAY_MS=40 NAME=delay-w40
 ```
+
+`patches/dfu_delay.patch` delays each flash operation in the bootloader's main
+loop by `DFU_TEST_ERASE_DELAY_MS` and/or `DFU_TEST_WRITE_DELAY_MS`. With
+neither defined it does nothing.
 
 To make a patch, edit in `libs/DaisyBootloader`, then from there
 `git diff > ../../patches/<name>.patch` and revert the edit.
 
 Because of the staging, the source paths in an elf's debug info are those of
 the staged copy (`build/boot-<config>/stage/...`), not of the submodule.
+
+## Test gates
+
+`tools/bootgate.py` is the host side: it flashes a bootloader over SWD, sends
+the payload through DFU as a user would, reads the bootloader's own event log
+(`dfu_log`) back over SWD, and checks that the payload then boots.
+
+```sh
+./build.sh -j12 payload                 # once
+./build.sh -j12                         # the bootloader to test
+python tools/bootgate.py flash          # ...onto the board (replaces what is there)
+python tools/bootgate.py run sram -n 5  # reset, download, read log, boot; five times
+```
+
+A pass fails if `dfu-util` reports a failed download, if the log holds a
+`WriteBusy` or `EraseBusy` event (the bootloader turned a request away because
+the previous flash operation had not finished), or if the payload is not then
+found running from where it was built to run. Each pass also reports how long
+the erases and writes took and how much slack was left before the host's next
+request arrived. `python tools/bootgate.py --help` lists the individual steps.
+
+It needs `dfu-util` on `PATH`, under `local/bin/dfu-util/`, or named by
+`DFU_UTIL`, as well as the OpenOCD install described below.
+
+`run` downloads without `:leave`, so that the bootloader stays up for its log
+to be read. `python tools/bootgate.py download sram --leave` does what a user
+would; `dfu-util` then ends with `Error during download get_status`, because
+the bootloader resets before answering. That is so on upstream `main` as well,
+and the payload has been written and boots.
+
+### The DFU busy fix (`fix/dfu-busy-handshake`)
+
+The bootloader promises the host a fixed wait of 3 ms per write and 200 ms per
+erase, and turns the next request away if the flash operation has not finished
+by then. On the test board an erase takes about 120 ms and a write 2-5 ms, so
+a stock bootloader passes the gate. The delay patch makes the operations
+overrun their promise on request, which gives a failure that is the same every
+time:
+
+```sh
+# the submodule's checked-out branch is what gets built: main, or the fix
+git -C libs/DaisyBootloader checkout main
+./build.sh -j12 PATCHES=patches/dfu_delay.patch \
+           BOOT_DEFS=-DDFU_TEST_WRITE_DELAY_MS=40 NAME=delay-w40
+python tools/bootgate.py flash      # the bootloader just built
+python tools/bootgate.py run sram -n 5
+```
+
+Two `-D` flags go in quotes:
+`BOOT_DEFS="-DDFU_TEST_ERASE_DELAY_MS=100 -DDFU_TEST_WRITE_DELAY_MS=10"`.
+Give builds of different branches different `NAME`s to keep them side by side.
+
+Measured on a Daisy Seed 3, `intdfu-2000ms`, `dfu-util` 0.11 on Windows, with
+the 68,592-byte payload (2 erases, 67 writes):
+
+| Injected delay | `main` | `fix/dfu-busy-handshake` |
+|---|---|---|
+| none | pass, 2.8 s | pass, 2.8 s |
+| erase +100 ms, write +10 ms | fail: `EraseBusy` | pass, 3.8 s |
+| write +40 ms | fail: `WriteBusy` | pass, 5.3 s |
+| erase +1500 ms, write +200 ms | not run | pass, 19.1 s |
 
 ## Flash and debug
 
@@ -117,6 +182,7 @@ proxies into the host's loopback, so the port is never exposed to the network.
 | `debug/openocd.cfg` | OpenOCD configuration for Seed 3 over ST-LINK SWD |
 | `src/payload/` | test application for the bootloader to load |
 | `patches/` | test hooks, overlaid at build time; never part of a PR |
+| `tools/bootgate.py` | host-side stimulus and gates: flash, DFU download, log readback |
 | `tools/docker/` | toolchain image definition |
 | `libs/DaisyBootloader` | submodule: the fork the PR branches live in |
 | `local/` | machine-local, gitignored: host tool binaries, datasheets, notes |

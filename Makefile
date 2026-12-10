@@ -40,7 +40,7 @@
 #   ./build.sh -j12                                  stock, as upstream builds it
 #   ./build.sh -j12 BOOT_OPT=-Os LIB_OPT=-Os         the -Os PR
 #   ./build.sh -j12 PATCHES=patches/dfu_delay.patch \
-#              BOOT_DEFS=-DDFU_TEST_DELAY_MS=50 NAME=delay50
+#              BOOT_DEFS=-DDFU_TEST_WRITE_DELAY_MS=40 NAME=delay-w40
 
 VARIANT   ?= intdfu-2000ms
 BOOT_OPT  ?=
@@ -91,12 +91,19 @@ BOOT_BASE   = $(BOOT_OUT)/dsy_bootloader_v$(BOOT_TARGET)-$(VARIANT)
 
 FLASH_SIZE = 131072
 
+# <base>.elf -> <base>.sym: address, size, type, name of every symbol.  The
+# host tools find what they read over SWD (dfu_log and such) in here; the map
+# file will not do, as it leaves out file-local symbols.  Demangled, so that a
+# C++ static is found under the name it has in the source.
+symbols = arm-none-eabi-nm -n -S -C $(1).elf > $(1).sym
+
 .PHONY: boot
 boot: $(STAGE)/.stamp lib
 	$(MAKE) -C $(STAGE)/bootloader \
 	    LIBDAISY_DIR=$(LIBDAISY_DIR) LIBDIR=-L$(LIB_OUT) BUILD_DIR=$(BOOT_OUT) \
 	    $(if $(BOOT_OPT),OPT=$(BOOT_OPT)) \
 	    TARGET_SUFFIX=-$(VARIANT) EXTRA_C_DEFS="$(ALL_DEFS)"
+	@$(call symbols,$(BOOT_BASE))
 	@echo "$(patsubst $(CURDIR)/%,%,$(BOOT_BASE)).elf" > $(BUILD)/last-boot-elf
 	@$(MAKE) --no-print-directory size $(CONFIG_ARGS)
 
@@ -152,6 +159,8 @@ payload: lib-stock
 	    LIBDAISY_DIR=$(LIBDAISY_DIR) LIBDIR=-L$(LIB_STOCK) BUILD_DIR=$(BUILD)/payload-sram
 	$(MAKE) -C src/payload APP_TYPE=BOOT_QSPI TARGET=payload-qspi \
 	    LIBDAISY_DIR=$(LIBDAISY_DIR) LIBDIR=-L$(LIB_STOCK) BUILD_DIR=$(BUILD)/payload-qspi
+	@$(call symbols,$(BUILD)/payload-sram/payload-sram)
+	@$(call symbols,$(BUILD)/payload-qspi/payload-qspi)
 
 .PHONY: size
 size:

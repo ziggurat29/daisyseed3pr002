@@ -1,0 +1,21 @@
+diff --git a/shared/dfu.cpp b/shared/dfu.cpp
+index 2da4691..c6c2f46 100644
+--- a/shared/dfu.cpp
++++ b/shared/dfu.cpp
+@@ -355,6 +355,16 @@ DFUHandle::Result DFUHandle::Impl::ProcessIoRequests()
+     // Only one request can be handled at a time so we have one state
+     // instead of list of requests, etc.
+     if (io_state.busy) {
++        // TEST HOOK (daisyseed3pr002, never part of a PR): stand in for a slow
++        // flash part or a slow main loop by holding the queued operation back.
++#if defined(DFU_TEST_ERASE_DELAY_MS)
++        if (io_state.type == IoStatus::Type::Erase)
++            System::Delay(DFU_TEST_ERASE_DELAY_MS);
++#endif
++#if defined(DFU_TEST_WRITE_DELAY_MS)
++        if (io_state.type == IoStatus::Type::Write)
++            System::Delay(DFU_TEST_WRITE_DELAY_MS);
++#endif
+         // take care of business
+         switch(io_state.type) {
+             case IoStatus::Type::Erase:
